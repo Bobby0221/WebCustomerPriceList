@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quote → Customer Price List</title>
+<script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+<style>
+:root{--bg:#fff;--fg:#1a1a1a;--mut:#666;--line:#d0d0d0;--card:#f6f6f6;--acc:#1f3864;--accfg:#fff;--ok:#1a7f37;--err:#b42318}
+@media (prefers-color-scheme:dark){:root{--bg:#161616;--fg:#eee;--mut:#9a9a9a;--line:#3a3a3a;--card:#222;--acc:#8fb0ff;--accfg:#111;--ok:#4ac26b;--err:#ff7b72}}
+*{box-sizing:border-box}
+body{margin:0;padding:24px;background:var(--bg);color:var(--fg);font:14px/1.5 Arial,"Noto Sans Thai",sans-serif}
+main{max-width:980px;margin:0 auto}
+h1{font-size:20px;margin:0 0 4px}
+p.sub{margin:0 0 16px;color:var(--mut)}
+fieldset{border:1px solid var(--line);border-radius:8px;padding:12px 16px;margin:0 0 16px}
+legend{padding:0 6px;color:var(--mut)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px 16px}
+label{display:flex;flex-direction:column;gap:2px;font-size:12px;color:var(--mut)}
+input{padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);font:inherit}
+#drop{border:2px dashed var(--line);border-radius:10px;padding:36px 16px;text-align:center;cursor:pointer;color:var(--mut)}
+#drop.over{border-color:var(--acc);color:var(--fg);background:var(--card)}
+.card{border:1px solid var(--line);border-radius:8px;padding:12px 16px;margin-top:16px}
+.card h2{font-size:15px;margin:0 0 4px}
+.ok{color:var(--ok)}.err{color:var(--err)}
+button.sec{background:transparent;color:var(--fg);border:1px solid var(--line)}
+.bar{display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap}
+.bar span{color:var(--mut);font-size:12px}
+button{background:var(--acc);color:var(--accfg);border:0;border-radius:6px;padding:7px 14px;font:inherit;cursor:pointer}
+.tbl{overflow-x:auto;margin-top:10px}
+table{border-collapse:collapse;font-size:12px;white-space:nowrap}
+th,td{border:1px solid var(--line);padding:3px 8px;text-align:left}
+th{background:var(--card)}
+</style>
+</head>
+<body>
+<main>
+<h1>Quote → Customer Price List</h1>
+<p class="sub">ลากไฟล์ Quote (.xlsx) มาวางด้านล่าง ระบบแปลงในเบราว์เซอร์ของคุณเอง (ไฟล์ไม่ถูกส่งออกไปไหน) แล้วกดดาวน์โหลดไฟล์ Excel ที่ได้</p>
+
+<fieldset>
+<legend>ค่าตั้งต้น (เหมือนแท็บ Settings ใน Excel)</legend>
+<div class="grid">
+<label>Company<input id="company"></label>
+<label>Customer<input id="customer"></label>
+<label>UOM<input id="uom"></label>
+<label>Currency<input id="currency"></label>
+<label>Start Date (Effective Date)<input id="effectiveDate" type="date"></label>
+<label>DMT Owner (Remark)<input id="dmtOwner"></label>
+<label>Exclude MOQ (คั่นด้วย ,)<input id="excludeMoq"></label>
+</div>
+</fieldset>
+
+<div id="drop">ลากไฟล์ Quote (.xlsx) มาวางที่นี่ หรือคลิกเพื่อเลือกไฟล์<input id="file" type="file" accept=".xlsx" multiple hidden></div>
+<div class="bar">
+<button id="refresh">Refresh</button>
+<button id="clear" class="sec">ล้างรายการ</button>
+<span>แก้ค่าตั้งต้นด้านบนแล้วกด Refresh เพื่อแปลงไฟล์ที่ลากไว้ใหม่ ไม่ต้องลากซ้ำ</span>
+</div>
+<div id="results"></div>
+</main>
+
+<!-- ===================== ส่วนที่แก้ได้ 1: CORE (กติกาการแปลง) ===================== -->
+<script id="core">
+const CONFIG = {
+  defaults: { company:'166316', customer:'Collins', uom:'PC', currency:'USD',
+              effectiveDate:'2026-01-01', dmtOwner:'Jiranan', excludeMoq:'5' },
+
+  outputSheetName: 'Output',
+  fileSuffix: '_PriceList',
+  includeGuideRow: true,
+  maxPreviewRows: 8,
+
+  quote: { tableMarker:'Piece price',
+           partHeader:'Part no.', revHeader:'Rev.', descHeader:'Description',
+           leadHeaderStartsWith:'lead' },
+
+  columns: [
+    {h:"Company", v:(r,s)=>s.company, fill:"grey", fmt:"0"},
+    {h:"Customer", v:(r,s)=>r.part, fill:"yellow", guide:"ใส่ Customer part no."},
+    {h:"Rev.", v:(r,s)=>r.rev, fill:"yellow", guide:"ใส่ Revision"},
+    {h:"Key3", v:(r,s)=>null, fill:null},
+    {h:"Key4", v:(r,s)=>null, fill:null},
+    {h:"Number", v:(r,s)=>r.seq, fill:"grey"},
+    {h:"Description", v:(r,s)=>null, fill:"yellow", guide:"Desc. ของ E-CODE"},
+    {h:"Qty Break", v:(r,s)=>r.moq, fill:"yellow", fmt:"#,##0", guide:"ใส่ MOQ"},
+    {h:"Price", v:(r,s)=>r.price, fill:"yellow", fmt:"_(\"$\"* #,##0.00_);_(\"$\"* \\(#,##0.00\\);_(\"$\"* \"-\"??_);_(@_)", guide:"ใส่ราคา (เป็นทศนิยม 2 ตำแหน่ง)"},
+    {h:"Date01", v:(r,s)=>null, fill:null},
+    {h:"Start Date", v:(r,s)=>s.effectiveDate, fill:"dark", fmt:"mm-dd-yy", guide:"Effective date"},
+    {h:"Lead Time", v:(r,s)=>r.lead, fill:null},
+    {h:"ShortChar02", v:(r,s)=>null, fill:null},
+    {h:"ShortChar03", v:(r,s)=>null, fill:null},
+    {h:"ShortChar04", v:(r,s)=>null, fill:null},
+    {h:"Currency", v:(r,s)=>s.currency, fill:"yellow", guide:"Currency"},
+    {h:"ShortChar06", v:(r,s)=>null, fill:null},
+    {h:"ShortChar07", v:(r,s)=>null, fill:null},
+    {h:"ShortChar08", v:(r,s)=>null, fill:"yellow"},
+    {h:"Rev", v:(r,s)=>r.rev, fill:"dark"},
+    {h:"UOM", v:(r,s)=>s.uom, fill:"dark"},
+    {h:"Remark", v:(r,s)=>s.dmtOwner, fill:"yellow", guide:"ใส่ชื่อคน DMT"}
+  ]
+};
+
+const Core = (function () {
+  const txt = v => (v == null ? '' : String(v).trim());
+  const low = v => txt(v).toLowerCase();
+
+  function cellValue(c) {
+    let v = c.value;
+    if (v && typeof v === 'object' && !(v instanceof Date)) {
+      if ('result' in v) v = v.result;
+      else if (v.richText) v = v.richText.map(t => t.text).join('');
+      else if ('text' in v) v = v.text;
+    }
+    return v == null || v === '' ? null : v;
+  }
+
+  function sheetRows(ws) {
+    const rows = [];
+    ws.eachRow({ includeEmpty: true }, (row, n) => {
+      const a = [];
+      row.eachCell({ includeEmpty: true }, (cell, col) => { a[col - 1] = cellValue(cell); });
+      rows[n - 1] = a;
+    });
+    return rows;
+  }
+
+  function pickSheet(wb, name) {
+    const marker = low(CONFIG.quote.tableMarker);
+    const byName = name && wb.worksheets.find(w => w.name === name);
+    if (byName) return byName;
+    const found = wb.worksheets.find(w => sheetRows(w).some(r => r && low(r[0]) === marker));
+    if (!found) throw new Error('ไม่พบชีตที่มีตาราง "' + CONFIG.quote.tableMarker + '" ในไฟล์นี้');
+    return found;
+  }
+
+  function convert(wb, s) {
+    const q = CONFIG.quote;
+    const ws = pickSheet(wb, s.sheetName);
+    const rows = sheetRows(ws);
+    const p = rows.findIndex(r => r && low(r[0]) === low(q.tableMarker));
+    if (p < 0) throw new Error('ไม่พบแถว "' + q.tableMarker + '" ในคอลัมน์ A');
+    const h = rows.findIndex((r, i) => i > p && r && low(r[0]) === low(q.partHeader));
+    if (h < 0) throw new Error('ไม่พบหัวตาราง "' + q.partHeader + '" ใต้ "' + q.tableMarker + '"');
+
+    const hdr = rows[h].map(txt);
+    const idx = name => hdr.findIndex(x => x.toLowerCase() === name.toLowerCase());
+    const iPart = idx(q.partHeader), iRev = idx(q.revHeader), iDesc = idx(q.descHeader);
+    const iLead = hdr.findIndex(x => x.toLowerCase().startsWith(q.leadHeaderStartsWith));
+    const excl = txt(s.excludeMoq).split(',').map(txt).filter(Boolean);
+    const priceCols = [];
+    hdr.forEach((x, i) => { if (/^\d+(\.\d+)?$/.test(x) && !excl.includes(x)) priceCols.push({ i, moq: Number(x) }); });
+    if (!priceCols.length) throw new Error('ไม่พบคอลัมน์ราคา (หัวคอลัมน์ที่เป็นตัวเลข MOQ)');
+
+    const out = [], seen = {};
+    for (let i = h + 1; i < rows.length; i++) {
+      const r = rows[i] || [];
+      const part = txt(r[iPart]);
+      if (!part) break;
+      for (const pc of priceCols) {
+        const raw = r[pc.i];
+        const n = typeof raw === 'number' ? raw : (txt(raw) !== '' ? Number(txt(raw)) : NaN);
+        if (!isFinite(n)) continue;
+        const k = part.toLowerCase();
+        seen[k] = (seen[k] || 0) + 1;
+        out.push({ part, rev: iRev < 0 ? '' : txt(r[iRev]), desc: iDesc < 0 ? '' : txt(r[iDesc]),
+                   lead: iLead < 0 ? '' : txt(r[iLead]), moq: pc.moq,
+                   price: Math.round((n + Number.EPSILON) * 100) / 100, seq: seen[k] });
+      }
+    }
+    return { rows: out, sheetName: ws.name, hasLead: iLead >= 0 };
+  }
+
+  function normSettings(s) {
+    const d = /^\d{4}-\d{2}-\d{2}$/.test(s.effectiveDate) ? new Date(s.effectiveDate + 'T00:00:00Z') : null;
+    return Object.assign({}, s, { company: /^\d+$/.test(txt(s.company)) ? Number(s.company) : txt(s.company),
+                                  effectiveDate: d, dmtOwner: txt(s.dmtOwner) || null });
+  }
+
+  function build(rows, sIn) {
+    const s = normSettings(sIn), cols = CONFIG.columns;
+    const fills = { yellow: 'FFFFFF00', grey: 'FFD9D9D9', dark: 'FFBFBFBF' };
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet(CONFIG.outputSheetName);
+    const style = (cell, c) => {
+      cell.font = { name: 'Arial', size: 10 };
+      if (c.fill) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: fills[c.fill] } };
+    };
+    if (CONFIG.includeGuideRow) {
+      ws.addRow(cols.map((c, i) => (i === 0 ? s.customer : c.guide || null)));
+      ws.getRow(1).eachCell({ includeEmpty: true }, (cell, i) => style(cell, cols[i - 1]));
+    }
+    ws.addRow(cols.map(c => c.h));
+    ws.getRow(ws.rowCount).eachCell({ includeEmpty: true }, (cell, i) => style(cell, cols[i - 1]));
+    rows.forEach(r => {
+      const row = ws.addRow(cols.map(c => c.v(r, s)));
+      row.eachCell({ includeEmpty: true }, (cell, i) => {
+        cell.font = { name: 'Arial', size: 10 };
+        if (cols[i - 1].fmt) cell.numFmt = cols[i - 1].fmt;
+      });
+    });
+    cols.forEach((c, i) => { ws.getColumn(i + 1).width = c.h === 'Description' ? 40 : 14; });
+    ws.views = [{ state: 'frozen', xSplit: 1, ySplit: CONFIG.includeGuideRow ? 2 : 1 }];
+    return wb;
+  }
+
+  return { convert, build, normSettings };
+})();
+</script>
+
+<!-- ===================== ส่วนที่แก้ได้ 2: UI (หน้าตาและปุ่ม) ===================== -->
+<script id="ui">
+(function () {
+  const $ = id => document.getElementById(id);
+  const KEYS = ['company','customer','uom','currency','effectiveDate','dmtOwner','excludeMoq'];
+  const STORE = 'quotePriceListSettings';
+
+  function loadSettings() {
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem(STORE)) || {}; } catch (e) {}
+    KEYS.forEach(k => { $(k).value = saved[k] != null ? saved[k] : CONFIG.defaults[k]; });
+  }
+  function readSettings() {
+    const s = {};
+    KEYS.forEach(k => { s[k] = $(k).value; });
+    try { localStorage.setItem(STORE, JSON.stringify(s)); } catch (e) {}
+    return s;
+  }
+
+  function readFile(file) {
+    return new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(fr.result);
+      fr.onerror = () => reject(new Error('อ่านไฟล์ไม่ได้'));
+      fr.readAsArrayBuffer(file);
+    });
+  }
+
+  function el(tag, text, cls) {
+    const e = document.createElement(tag);
+    if (text != null) e.textContent = text;
+    if (cls) e.className = cls;
+    return e;
+  }
+
+  function preview(rows, s) {
+    const cols = CONFIG.columns, t = el('table');
+    const hr = el('tr');
+    cols.forEach(c => hr.appendChild(el('th', c.h)));
+    t.appendChild(hr);
+    rows.slice(0, CONFIG.maxPreviewRows).forEach(r => {
+      const tr = el('tr');
+      cols.forEach(c => {
+        let v = c.v(r, s);
+        if (v instanceof Date) v = v.toISOString().slice(0, 10);
+        tr.appendChild(el('td', v == null ? '' : v));
+      });
+      t.appendChild(tr);
+    });
+    const wrap = el('div', null, 'tbl');
+    wrap.appendChild(t);
+    return wrap;
+  }
+
+  const entries = [];
+
+  function clearNode(n) { while (n.firstChild) n.removeChild(n.firstChild); }
+
+  async function render(e) {
+    const card = e.card;
+    clearNode(card);
+    card.appendChild(el('h2', e.name));
+    try {
+      if (!e.buf) throw new Error('อ่านไฟล์ไม่ได้ ลองลากไฟล์ใหม่');
+      const s = readSettings();
+      const wb = new ExcelJS.Workbook();
+      await wb.xlsx.load(e.buf);
+      const res = Core.convert(wb, s);
+      const buf = await Core.build(res.rows, s).xlsx.writeBuffer();
+      const outName = e.name.replace(/\.xlsx$/i, '') + CONFIG.fileSuffix + '.xlsx';
+
+      let msg = 'อ่านจากชีต "' + res.sheetName + '" ได้ ' + res.rows.length + ' แถว | แปลงเมื่อ ' + new Date().toLocaleTimeString();
+      if (!res.hasLead) msg += ' (ไม่พบคอลัมน์ Lead time จึงเว้นว่าง)';
+      card.appendChild(el('div', msg, 'ok'));
+
+      const btn = el('button', 'ดาวน์โหลด ' + outName);
+      btn.style.marginTop = '8px';
+      btn.onclick = () => {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+        a.download = outName;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      };
+      card.appendChild(btn);
+      card.appendChild(preview(res.rows, Core.normSettings(s)));
+    } catch (err) {
+      card.appendChild(el('div', 'แปลงไม่สำเร็จ: ' + err.message, 'err'));
+    }
+  }
+
+  async function add(file) {
+    const e = { name: file.name, buf: null, card: el('div', null, 'card') };
+    entries.push(e);
+    $('results').prepend(e.card);
+    try { e.buf = await readFile(file); } catch (err) {}
+    await render(e);
+  }
+
+  function handleAll(files) { Array.from(files).forEach(f => { if (/\.xlsx$/i.test(f.name)) add(f); }); }
+
+  $('refresh').onclick = async () => {
+    if (!entries.length) { alert('ยังไม่มีไฟล์ ลากไฟล์ Quote ลงกรอบก่อน'); return; }
+    for (const e of entries) await render(e);
+  };
+  $('clear').onclick = () => { entries.length = 0; clearNode($('results')); };
+
+  loadSettings();
+  const drop = $('drop');
+  drop.onclick = () => $('file').click();$('file').onchange = e => { handleAll(e.target.files); e.target.value = ''; };
+  ['dragenter', 'dragover'].forEach(n => drop.addEventListener(
