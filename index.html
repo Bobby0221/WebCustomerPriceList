@@ -18,7 +18,9 @@ legend{padding:0 6px;color:var(--mut)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px 16px}
 label{display:flex;flex-direction:column;gap:2px;font-size:12px;color:var(--mut)}
 input{padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);font:inherit}
-#drop{border:2px dashed var(--line);border-radius:10px;padding:36px 16px;text-align:center;cursor:pointer;color:var(--mut)}
+#drop{display:block;border:2px dashed var(--line);border-radius:10px;padding:24px 16px;text-align:center;cursor:pointer;color:var(--mut)}
+#file{display:block;margin:12px auto 0;max-width:100%;cursor:pointer}
+#drop:focus-within{outline:2px solid var(--acc);outline-offset:3px}
 #drop.over{border-color:var(--acc);color:var(--fg);background:var(--card)}
 .card{border:1px solid var(--line);border-radius:8px;padding:12px 16px;margin-top:16px}
 .card h2{font-size:15px;margin:0 0 4px}
@@ -51,7 +53,7 @@ th{background:var(--card)}
 </div>
 </fieldset>
 
-<div id="drop">ลากไฟล์ Quote (.xlsx) มาวางที่นี่ หรือคลิกเพื่อเลือกไฟล์<input id="file" type="file" accept=".xlsx" multiple hidden></div>
+<label id="drop" for="file">ลากไฟล์ Quote (.xlsx) มาวางที่นี่ หรือกดปุ่ม Choose File ด้านล่าง<input id="file" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" multiple></label>
 <div class="bar">
 <button id="refresh">Refresh</button>
 <button id="clear" class="sec">ล้างรายการ</button>
@@ -320,24 +322,19 @@ const Core = (function () {
   const drop = $('drop');
   const fileInput = $('file');
 
-  // เปิดหน้าต่างเลือกไฟล์เมื่อคลิกกรอบ
-  // ป้องกัน click จาก input ส่งย้อนกลับไปเรียก drop ซ้ำ
-  fileInput.addEventListener('click', e => e.stopPropagation());
-  drop.addEventListener('click', e => {
-    if (e.target !== fileInput) fileInput.click();
-  });
-
-  // เมื่อเลือกไฟล์จากหน้าต่างเลือกไฟล์
+  // ใช้ label เชื่อมกับ input โดยตรง ไม่ต้องสั่ง input.click() ผ่าน JavaScript
   fileInput.addEventListener('change', e => {
-    handleAll(e.target.files);
+    const selected = e.target.files;
+    if (selected && selected.length) handleAll(selected);
     e.target.value = '';
   });
 
-  // รองรับการลากไฟล์มาวาง
+  // ป้องกัน browser เปิดไฟล์เองเมื่อมีการลากไฟล์ผ่านหน้าเว็บ
   ['dragenter', 'dragover'].forEach(name => {
     drop.addEventListener(name, e => {
       e.preventDefault();
       e.stopPropagation();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
       drop.classList.add('over');
     });
   });
@@ -350,12 +347,18 @@ const Core = (function () {
     });
   });
 
+  // รับไฟล์ที่ปล่อยลงในกรอบ
   drop.addEventListener('drop', e => {
     e.preventDefault();
     e.stopPropagation();
     drop.classList.remove('over');
-    handleAll(e.dataTransfer ? e.dataTransfer.files : []);
+    const files = e.dataTransfer ? e.dataTransfer.files : null;
+    if (files && files.length) handleAll(files);
   });
+
+  // ยกเลิกพฤติกรรมเปิดไฟล์ของ browser เมื่อปล่อยนอกกรอบ
+  window.addEventListener('dragover', e => e.preventDefault());
+  window.addEventListener('drop', e => e.preventDefault());
 })();
 </script>
 </body>
