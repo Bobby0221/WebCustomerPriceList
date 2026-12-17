@@ -316,6 +316,47 @@ const Core = (function () {
   $('clear').onclick = () => { entries.length = 0; clearNode($('results')); };
 
   loadSettings();
+
   const drop = $('drop');
-  drop.onclick = () => $('file').click();$('file').onchange = e => { handleAll(e.target.files); e.target.value = ''; };
-  ['dragenter', 'dragover'].forEach(n => drop.addEventListener(
+  const fileInput = $('file');
+
+  // เปิดหน้าต่างเลือกไฟล์เมื่อคลิกกรอบ
+  // ป้องกัน click จาก input ส่งย้อนกลับไปเรียก drop ซ้ำ
+  fileInput.addEventListener('click', e => e.stopPropagation());
+  drop.addEventListener('click', e => {
+    if (e.target !== fileInput) fileInput.click();
+  });
+
+  // เมื่อเลือกไฟล์จากหน้าต่างเลือกไฟล์
+  fileInput.addEventListener('change', e => {
+    handleAll(e.target.files);
+    e.target.value = '';
+  });
+
+  // รองรับการลากไฟล์มาวาง
+  ['dragenter', 'dragover'].forEach(name => {
+    drop.addEventListener(name, e => {
+      e.preventDefault();
+      e.stopPropagation();
+      drop.classList.add('over');
+    });
+  });
+
+  ['dragleave', 'dragend'].forEach(name => {
+    drop.addEventListener(name, e => {
+      e.preventDefault();
+      e.stopPropagation();
+      drop.classList.remove('over');
+    });
+  });
+
+  drop.addEventListener('drop', e => {
+    e.preventDefault();
+    e.stopPropagation();
+    drop.classList.remove('over');
+    handleAll(e.dataTransfer ? e.dataTransfer.files : []);
+  });
+})();
+</script>
+</body>
+</html>
